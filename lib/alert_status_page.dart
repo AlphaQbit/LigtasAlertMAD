@@ -23,7 +23,6 @@ class AlertStatusPage extends StatefulWidget {
 }
 
 class _AlertStatusPageState extends State<AlertStatusPage> {
-  static const _pollInterval = Duration(seconds: 5);
 
   late Alert _alert;
   late final AlertApi _api;
@@ -35,7 +34,7 @@ class _AlertStatusPageState extends State<AlertStatusPage> {
     super.initState();
     _alert = widget.alert;
     _api = widget.api ?? AlertApi(); // token provided by HomePage via widget.api
-    _timer = Timer.periodic(_pollInterval, (_) => _poll());
+    _timer = Timer.periodic(kPollInterval, (_) => _poll());
   }
 
   @override

@@ -45,6 +45,12 @@ const String kApiBase = String.fromEnvironment(
   defaultValue: 'http://localhost:8000',
 );
 
+// Hold-to-confirm duration for the SEND ALERT button.
+const Duration kHoldDuration = Duration(milliseconds: 1000);
+
+// Polling interval for alert status updates.
+const Duration kPollInterval = Duration(seconds: 5);
+
 // Alert lifecycle, mirroring Alert::TRANSITIONS on the Laravel side.
 const String kStatusActive = 'active';
 const String kStatusResponding = 'responding';

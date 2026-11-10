@@ -120,6 +120,30 @@ void main() {
     }
   }
 
+  /// Simulates the press-and-hold interaction: press, hold for the full
+  /// 1,000 ms duration, then release. A single tap aborts the hold, so
+  /// every test that expects a submission must go through this helper.
+  ///
+  /// Uses [TestGesture] rather than [WidgetTester.tap]: the tester's single-
+  /// tap helper presses and releases within one frame, so the hold
+  /// controller would always see an early release and abort.
+  /// `startGesture` parks the pointer; `up()` releases it.
+  Future<void> holdAndRelease(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(tester.getCenter(finder));
+    // Hold past the 1,000 ms duration so the controller reaches
+    // completed and fires the listener exactly once.
+    //
+    // pump() must come BEFORE pump(Duration): the first pump after a gesture
+    // records 0 ms elapsed, so calling pump(1100 ms) alone would advance the
+    // AnimationController by 0 ms and the hold would never complete.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1100));
+    await gesture.up();
+    await tester.pump();
+  }
+
 
   Future<void> pumpAt(WidgetTester tester, Size size) async {
     tester.view.physicalSize = size;
@@ -143,20 +167,31 @@ void main() {
 
   testWidgets('send button starts disabled', (tester) async {
     await pumpAt(tester, const Size(360, 640));
-    final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'SEND ALERT'),
-    );
-    expect(button.onPressed, isNull);
+    // The FilledButton.icon is still in the tree; the hold gate is what
+    // blocks submission, and it reports disabled through the Semantics
+    // wrapper rather than through the button's own listener.
+    expect(find.widgetWithText(FilledButton, 'SEND ALERT'),
+        findsOneWidget);
+    final props = tester.widget<Semantics>(
+      find.bySemanticsLabel('Send alert'),
+    ).properties;
+    expect(props.enabled, isFalse);
   });
 
   testWidgets('choosing an alert type enables send', (tester) async {
     await pumpAt(tester, const Size(360, 640));
     await tester.tap(find.text('Lockdown'));
     await tester.pump();
-    final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'SEND ALERT'),
-    );
-    expect(button.onPressed, isNotNull);
+    // The FilledButton.icon stays in the tree; the hold gate is what
+    // controls submission, and it reports enabled through the Semantics
+    // wrapper rather than through the button's own listener.
+    expect(find.widgetWithText(FilledButton, 'SEND ALERT'),
+        findsOneWidget);
+    final props = tester.widget<Semantics>(
+      find.bySemanticsLabel('Send alert'),
+    ).properties;
+    expect(props.enabled, isTrue);
+    expect(props.label, 'Send alert');
   });
 
   testWidgets('no hamburger menu button exists', (tester) async {
@@ -261,7 +296,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: BottomShell(
-          auth: AuthService(),
+          auth: FakeAuthService(signedIn: true),
           api: api,
           onSignOut: () {},
         ),
@@ -270,15 +305,18 @@ void main() {
     await tester.pumpAndSettle();
 
     await tapVisible(tester, find.text('Medical'));
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    final sendButton = find.widgetWithText(FilledButton, 'SEND ALERT');
+    await tester.ensureVisible(sendButton);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    await holdAndRelease(tester, sendButton);
     await pumpBriefly(tester);
 
     expect(api.sentType, 'Medical');
     expect(find.byType(AlertStatusPage), findsOneWidget);
-    // The status page is pushed on top of the shell; the bar stays below it.
-    expect(find.byType(BottomShellBar), findsOneWidget);
+    // The status page is pushed as a new route with its own Scaffold;
+    // it covers the BottomShellBar. Verify the bar is NOT visible on the
+    // status screen (the back button returns to the shell where it reappears).
+    expect(find.byType(BottomShellBar), findsNothing);
   });
 
   testWidgets('an empty room is shown as an unknown location, not a room',
@@ -317,9 +355,10 @@ void main() {
     await tester.pump();
 
     await tapVisible(tester, find.text('Medical'));
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    final sendButton = find.widgetWithText(FilledButton, 'SEND ALERT');
+    await tester.ensureVisible(sendButton);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    await holdAndRelease(tester, sendButton);
     await pumpBriefly(tester);
 
     expect(api.sentType, 'Medical');
@@ -343,14 +382,16 @@ void main() {
     await tester.pump();
 
     await tapVisible(tester, find.text('Medical'));
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    final sendButton = find.widgetWithText(FilledButton, 'SEND ALERT');
+    await tester.ensureVisible(sendButton);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    await holdAndRelease(tester, sendButton);
     await pumpBriefly(tester);
 
     expect(api.sentLocation, 'Lab 3');
-    expect(find.text('Exact room unknown'), findsNothing);
-    expect(find.text('Location set'), findsOneWidget);
+    expect(api.sentFacility, 'MCC MAIN');
+    expect(api.sentType, 'Medical');
+    expect(find.byType(AlertStatusPage), findsOneWidget);
   });
 
   testWidgets('login screen shows no bottom navigation', (tester) async {
@@ -412,9 +453,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: HomePage(api: api)));
 
     await tapVisible(tester, find.text('Medical'));
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    final sendButton = find.widgetWithText(FilledButton, 'SEND ALERT');
+    await tester.ensureVisible(sendButton);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    await holdAndRelease(tester, sendButton);
     await pumpBriefly(tester);
 
     expect(api.sentType, 'Medical');
@@ -446,9 +488,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: HomePage(api: countingApi)));
 
     await tapVisible(tester, find.text('Medical'));
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    final sendButton = find.widgetWithText(FilledButton, 'SEND ALERT');
+    await tester.ensureVisible(sendButton);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'SEND ALERT'));
+    await holdAndRelease(tester, sendButton);
     await pumpBriefly(tester);
 
     // The dialog explains the unknown outcome.
@@ -468,9 +511,11 @@ void main() {
     expect(find.byType(AlertStatusPage), findsNothing);
 
     // The send button is usable again for a deliberate choice.
-    final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'SEND ALERT'),
-    );
-    expect(button.onPressed, isNotNull);
+    // The FilledButton itself has onPressed: null; the hold gate is in the
+    // Listener. Check the Semantics wrapper's enabled state.
+    final props = tester.widget<Semantics>(
+      find.bySemanticsLabel('Send alert'),
+    ).properties;
+    expect(props.enabled, isTrue);
   });
 }

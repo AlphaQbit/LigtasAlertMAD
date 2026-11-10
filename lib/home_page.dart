@@ -23,7 +23,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   final _room = TextEditingController(text: 'Room 214');
   String? _selectedType;
   String _facility = facilities.first.id;
@@ -36,8 +36,33 @@ class _HomePageState extends State<HomePage> {
   AlertApi get _api =>
       widget.api ?? (_ownedApi ??= AlertApi(token: widget.auth?.token));
 
+  /// Fills while the rescuee holds SEND ALERT. Completing it submits once;
+  /// releasing early or cancelling resets it and fires nothing. Kept here so
+  /// it is disposed with the rest of this state.
+  late final AnimationController _hold = AnimationController(
+    vsync: this,
+    duration: kHoldDuration,
+  )..addStatusListener((status) {
+      // Completed fires exactly once per hold; reset immediately so a second
+      // hold starts from empty. Never fires on cancel/early-release.
+      if (status == AnimationStatus.completed) {
+        _hold.reset();
+        _submitAlert();
+      }
+    });
+
+  /// Single entry point for both the hold and the accessible confirm
+  /// control. The `_sending` guard is the only thing standing between the
+  /// rescuee and a duplicate, so both paths funnel through it rather than
+  /// each carrying its own copy.
+  void _submitAlert() {
+    if (_sending) return;
+    _sendAlert();
+  }
+
   @override
   void dispose() {
+    _hold.dispose();
     _room.dispose();
     _ownedApi?.close();
     super.dispose();
@@ -117,7 +142,7 @@ class _HomePageState extends State<HomePage> {
       final alert = await _api.sendAlert(
         facility: facility.label,
         type: _selectedType!,
-        location: _locationValue(facility.label),
+        location: _locationValue(facility.label, _room.text),
       );
 
       if (!mounted) return;
@@ -172,8 +197,8 @@ class _HomePageState extends State<HomePage> {
   /// reads as if the rescuee knew exactly where they were. An unknown location
   /// is now marked explicitly so rescuers can triage honestly, while still
   /// fitting the API's required string field (max 255 chars).
-  String _locationValue(String facilityLabel) {
-    final room = _room.text.trim();
+  static String _locationValue(String facilityLabel, String roomText) {
+    final room = roomText.trim();
     if (room.isEmpty) {
       return '$facilityLabel (exact room not provided)';
     }
@@ -421,40 +446,120 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildSendButton() {
-    return SizedBox(
-      height: 58,
-      child: FilledButton.icon(
-        onPressed: _selectedType == null || _sending ? null : _sendAlert,
-        style: FilledButton.styleFrom(
-          backgroundColor: kPrimary,
-          disabledBackgroundColor: kBorder,
-          foregroundColor: Colors.white,
-          disabledForegroundColor: kTextSecondary,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
+  static const Color _kHoldActive = Color(0xFFB91C1C);
+
+  bool get _holdActive =>
+      _hold.status == AnimationStatus.forward && _hold.value > 0;
+
+  Widget _buildHoldButton() {
+    final enabled = _selectedType != null && !_sending;
+
+    final button = FilledButton.icon(
+      onPressed: null,
+      style: FilledButton.styleFrom(
+        backgroundColor: kPrimary,
+        disabledBackgroundColor: _holdActive
+            ? _kHoldActive
+            : enabled
+                ? kPrimary
+                : kBorder,
+        foregroundColor: Colors.white,
+        disabledForegroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
         ),
-        icon: _sending
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-              )
-            : const Icon(
-                Icons.warning_amber_rounded,
-                size: 25,
-              ),
-        label: Text(
-          _sending ? 'SENDING...' : 'SEND ALERT',
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0.5,
-          ),
+      ),
+      icon: _sending
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+            )
+          : _holdActive
+              ? CircularProgressIndicator(value: _hold.value)
+              : const Icon(Icons.warning_amber_rounded, size: 25),
+      label: Text(
+        _sending ? 'SENDING...' : 'SEND ALERT',
+        style: const TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
         ),
       ),
     );
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: 'Send alert',
+      hint: enabled
+          ? 'Press and hold to confirm sending the alert, or double-tap to confirm.'
+          : null,
+      // Accessible alternative: onLongPress for screen readers that support it,
+      // onTap shows confirmation dialog for keyboard/screen-reader users.
+      onLongPress: enabled ? _hold.forward : null,
+      onTap: enabled ? _showConfirmDialog : null,
+      child: IgnorePointer(
+        ignoring: !enabled,
+        child: Listener(
+          onPointerDown: enabled
+              ? (_) {
+                  _hold.forward();
+                }
+              : null,
+          onPointerUp: enabled
+              ? (_) {
+                  if (_hold.status == AnimationStatus.forward) {
+                    _hold.reverse();
+                  }
+                }
+              : null,
+          onPointerCancel: enabled
+              ? (_) {
+                  if (_hold.status == AnimationStatus.forward) {
+                    _hold.reverse();
+                  }
+                }
+              : null,
+          behavior: HitTestBehavior.opaque,
+          child: button,
+        ),
+      ),
+    );
+  }
+
+  void _showConfirmDialog() {
+    final facility = facilities.firstWhere(
+      (item) => item.id == _facility,
+      orElse: () => facilities.first,
+    );
+    final type = _selectedType!;
+    final location = _locationValue(facility.label, _room.text);
+
+    showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Send alert?'),
+        content: Text('Send a $type alert from ${facility.label} at $location?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialog);
+              _submitAlert();
+            },
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSendButton() {
+    return _buildHoldButton();
   }
 }
 
