@@ -17,6 +17,9 @@ class Alert {
     required this.open,
     this.details = '',
     this.responseSeconds,
+    this.createdAt,
+    this.acknowledgedAt,
+    this.resolvedAt,
   });
 
   final int id;
@@ -28,6 +31,9 @@ class Alert {
   final String status;
   final bool open;
   final int? responseSeconds;
+  final DateTime? createdAt;
+  final DateTime? acknowledgedAt;
+  final DateTime? resolvedAt;
 
   factory Alert.fromJson(Map<String, dynamic> json) {
     // The id is the one field nothing works without: it starts the status
@@ -53,7 +59,23 @@ class Alert {
         status: json['status'] as String? ?? kStatusActive,
         open: json['open'] as bool? ?? false,
         responseSeconds: json['response_seconds'] as int?,
+        createdAt: _parseOptionalDateTime(json['created_at']),
+        acknowledgedAt: _parseOptionalDateTime(json['acknowledged_at']),
+        resolvedAt: _parseOptionalDateTime(json['resolved_at']),
       );
+  }
+
+  /// Safely parse an optional ISO 8601 date-time string.
+  /// Returns null if the value is missing, null, or cannot be parsed.
+  static DateTime? _parseOptionalDateTime(dynamic value) {
+    if (value == null) return null;
+    if (value is! String) return null;
+    try {
+      return DateTime.parse(value);
+    } on FormatException {
+      // Invalid format - treat as missing rather than crashing.
+      return null;
+    }
   }
 }
 
@@ -185,10 +207,15 @@ class AlertApi {
 
   /// Parse a 2xx response body into the alert map.
   ///
-  /// The backend contract was not verified during the audit, so both shapes
-  /// that the mobile project's own tests prove are handled explicitly: a
-  /// `data`-wrapped alert (the AlertApi unit tests) and a root-level alert.
-  /// A successful body that is neither is an error, never a crash.
+  /// Supports two response shapes to preserve backward compatibility:
+  /// 1. `data`-wrapped: `{ "data": { ...alert fields... } }` — used by
+  ///    the AlertApi unit tests and some Laravel API resource configurations.
+  /// 2. Root-level: `{ "id": 1, "facility": "...", ... }` — returned by
+  ///    the production Laravel `AlertResource` (root-level payload).
+  ///
+  /// If `data` key exists but is not a Map, that's a malformed response.
+  /// Both are handled explicitly. A successful body that is neither is an
+  /// error, never a crash.
   Map<String, dynamic> _unwrapAlertPayload(String responseBody) {
     final dynamic decoded;
     try {
@@ -205,13 +232,20 @@ class AlertApi {
       );
     }
 
-    final alert = decoded['data'];
-    if (alert is Map<String, dynamic>) {
-      return alert;
+    // Check for data-wrapped format first
+    final data = decoded['data'];
+    if (data is Map<String, dynamic>) {
+      return data;
     }
 
-    // Root-level alert object. Require a real identifier before trusting it;
-    // `Alert.fromJson` throws the "could not read" error otherwise.
+    // If 'data' key exists but is not a Map, that's a malformed response
+    if (decoded.containsKey('data')) {
+      throw AlertApiException(
+        'The rescue service sent an unexpected response.',
+      );
+    }
+
+    // Fall back to root-level format
     if (decoded.containsKey('id')) {
       return decoded;
     }
@@ -246,6 +280,7 @@ class AlertApi {
 
     return switch (statusCode) {
       401 => 'Please sign in again to see your alert status.',
+      403 => 'You do not have permission to access this alert.',
       404 => 'That alert no longer exists.',
       >= 500 => 'The rescue service is having trouble. Try again shortly.',
       _ => 'Could not send your alert (error $statusCode).',

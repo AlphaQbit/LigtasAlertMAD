@@ -33,6 +33,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   // to be closed in dispose. Reading it in dispose must not create one.
   AlertApi? _ownedApi;
 
+  // Debounce timer for room field to avoid rebuilding on every keystroke.
+  Timer? _roomDebounceTimer;
+
   AlertApi get _api =>
       widget.api ?? (_ownedApi ??= AlertApi(token: widget.auth?.token));
 
@@ -62,6 +65,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _roomDebounceTimer?.cancel();
     _hold.dispose();
     _room.dispose();
     _ownedApi?.close();
@@ -386,7 +390,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     return TextField(
       controller: _room,
       onChanged: (_) {
-        setState(() {});
+        _roomDebounceTimer?.cancel();
+        _roomDebounceTimer = Timer(const Duration(milliseconds: 300), () {
+          if (mounted) setState(() {});
+        });
       },
       decoration: _inputDecoration(
         icon: Icons.room_rounded,
@@ -412,9 +419,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         horizontal: 12,
         vertical: 14,
       ),
-      border: outlineBorder(13),
-      enabledBorder: outlineBorder(13),
-      focusedBorder: outlineBorder(13, color: kPrimary, width: 2),
+      border: kFieldBorder(13),
+      enabledBorder: kFieldBorder(13),
+      focusedBorder: kFieldBorder(13, focused: true),
     );
   }
 
@@ -446,8 +453,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     );
   }
 
-  static const Color _kHoldActive = Color(0xFFB91C1C);
-
   bool get _holdActive =>
       _hold.status == AnimationStatus.forward && _hold.value > 0;
 
@@ -459,7 +464,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       style: FilledButton.styleFrom(
         backgroundColor: kPrimary,
         disabledBackgroundColor: _holdActive
-            ? _kHoldActive
+            ? kHoldActive
             : enabled
                 ? kPrimary
                 : kBorder,

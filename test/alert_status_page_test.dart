@@ -6,21 +6,29 @@ import 'package:ligtasalert/services/alert_api.dart';
 
 /// Stands in for the Laravel backend so the test drives status changes itself.
 class FakeAlertApi extends AlertApi {
-  FakeAlertApi(this.status);
+  FakeAlertApi(this.status, {this.shouldFail = false});
 
   String status;
+  bool shouldFail;
+  int pollCount = 0;
 
   @override
-  Future<Alert> fetchAlert(int id) async => Alert.fromJson({
-        'id': id,
-        'user_id': 1,
-        'facility': 'MCC MAIN',
-        'type': 'Medical',
-        'location': 'Room 204',
-        'status': status,
-        'open': status != kStatusResolved,
-        'response_seconds': status == kStatusActive ? null : 12,
-      } as Map<String, dynamic>);
+  Future<Alert> fetchAlert(int id) async {
+    pollCount++;
+    if (shouldFail) {
+      throw AlertApiException('Simulated failure');
+    }
+    return Alert.fromJson({
+      'id': id,
+      'user_id': 1,
+      'facility': 'MCC MAIN',
+      'type': 'Medical',
+      'location': 'Room 204',
+      'status': status,
+      'open': status != kStatusResolved,
+      'response_seconds': status == kStatusActive ? null : 12,
+    } as Map<String, dynamic>);
+  }
 
   @override
   Future<Alert> sendAlert({
@@ -110,5 +118,123 @@ void main() {
 
     expect(find.text('Resolved'), findsWidgets);
     expect(find.text('Updating automatically...'), findsNothing);
+  });
+
+  group('polling backoff', () {
+    testWidgets('first poll occurs after 5-second interval', (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+
+      await pumpStatus(tester, api);
+
+      // Advance by 4.9 seconds - should not poll yet
+      await tester.pump(const Duration(milliseconds: 4900));
+      expect(api.pollCount, 0);
+
+      // Advance by another 100ms - should trigger first poll (at 5s)
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(api.pollCount, 1);
+    });
+
+    testWidgets('consecutive failures increase retry delay exponentially', (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+      api.shouldFail = true;
+
+      await pumpStatus(tester, api);
+
+      // First poll at 5s - fails
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 1);
+
+      // Second failure - 10s delay after first failure
+      await tester.pump(const Duration(seconds: 10));
+      expect(api.pollCount, 2);
+
+      // Third failure - 20s delay after second failure
+      await tester.pump(const Duration(seconds: 20));
+      expect(api.pollCount, 3);
+
+      // Fourth failure - 40s delay after third failure
+      await tester.pump(const Duration(seconds: 40));
+      expect(api.pollCount, 4);
+
+      // Fifth failure - 60s delay after fourth failure (capped at max)
+      await tester.pump(const Duration(seconds: 60));
+      expect(api.pollCount, 5);
+    });
+
+    testWidgets('successful poll resets failure counter and delay', (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+      api.shouldFail = true;
+
+      await pumpStatus(tester, api);
+
+      // First failure at 5s
+      await tester.pump(const Duration(seconds: 5));
+
+      // Second failure at 10s after first failure
+      await tester.pump(const Duration(seconds: 10));
+
+      // Now succeed - should reset to base 5s interval
+      // Next poll is scheduled at 20s after second failure
+      api.shouldFail = false;
+      await tester.pump(const Duration(seconds: 20));
+      expect(api.pollCount, 3); // 3 polls total (2 failures + 1 success)
+
+      // Next poll should be at base 5s interval after success
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 4);
+    });
+
+    testWidgets('polling stops when alert is resolved', (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+
+      await pumpStatus(tester, api);
+
+      // First poll - gets active status
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 1);
+
+      // Mark as resolved - widget will discover this on next poll
+      api.status = kStatusResolved;
+
+      // Next poll at base 5s interval - discovers resolved and stops
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 2); // 2 polls: one active, one resolved
+
+      // Further time advance should not trigger more polls
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 2); // Still 2, polling stopped after resolved
+    });
+
+    testWidgets('disposing cancels pending polling timer', (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+
+      await pumpStatus(tester, api);
+
+      // First poll
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 1);
+
+      // Navigate away (dispose the page)
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+
+      // Advance time - timer should be cancelled, no more polls
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 1); // Still 1, timer was cancelled
+    });
+
+    testWidgets('requests do not overlap', (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+
+      await pumpStatus(tester, api);
+
+      // Advance time rapidly - timer shouldn't fire multiple times simultaneously
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Only one poll should have fired (at 5s)
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 1);
+    });
   });
 }

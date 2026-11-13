@@ -16,6 +16,12 @@ OutlineInputBorder outlineBorder(double radius, {Color color = kBorder, double w
       borderSide: BorderSide(color: color, width: width),
     );
 
+/// The three borders every text field in this app shares. The focused edge
+/// is always kPrimary at 2px; only the corner radius varies between screens,
+/// so [radius] is the only thing that changes call to call.
+OutlineInputBorder kFieldBorder(double radius, {bool focused = false}) =>
+    outlineBorder(radius, color: focused ? kPrimary : kBorder, width: focused ? 2 : 1);
+
 const alertTypes = <({String type, IconData icon})>[
   (type: 'Lockdown', icon: Icons.lock),
   (type: 'Fire', icon: Icons.local_fire_department),
@@ -50,6 +56,12 @@ const Duration kHoldDuration = Duration(milliseconds: 1000);
 
 // Polling interval for alert status updates.
 const Duration kPollInterval = Duration(seconds: 5);
+
+// Maximum polling delay for exponential backoff.
+const Duration kMaxPollDelay = Duration(seconds: 60);
+
+// Hold-to-confirm active color for the SEND ALERT button.
+const Color kHoldActive = Color(0xFFB91C1C);
 
 // Alert lifecycle, mirroring Alert::TRANSITIONS on the Laravel side.
 const String kStatusActive = 'active';

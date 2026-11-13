@@ -9,7 +9,7 @@ void main() => runApp(const LigtasApp());
 class LigtasApp extends StatefulWidget {
   const LigtasApp({super.key, this.auth});
 
-  /// Injected by tests. The real one reads shared_preferences, which is a
+  /// Injected by tests. The real one reads flutter_secure_storage, which is a
   /// platform channel and does not exist under flutter_test.
   final AuthService? auth;
 

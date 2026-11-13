@@ -46,6 +46,66 @@ void main() {
       expect(alert.userId, 0);
     });
 
+    test('parses valid timestamps', () {
+      final alert = Alert.fromJson({
+        'id': 1,
+        'created_at': '2026-11-10T08:30:00Z',
+        'acknowledged_at': '2026-11-10T08:35:00Z',
+        'resolved_at': '2026-11-10T09:00:00Z',
+      } as Map<String, dynamic>);
+
+      expect(alert.createdAt, DateTime.parse('2026-11-10T08:30:00Z'));
+      expect(alert.acknowledgedAt, DateTime.parse('2026-11-10T08:35:00Z'));
+      expect(alert.resolvedAt, DateTime.parse('2026-11-10T09:00:00Z'));
+    });
+
+    test('handles null timestamp fields', () {
+      final alert = Alert.fromJson({
+        'id': 1,
+        'created_at': null,
+        'acknowledged_at': null,
+        'resolved_at': null,
+      } as Map<String, dynamic>);
+
+      expect(alert.createdAt, isNull);
+      expect(alert.acknowledgedAt, isNull);
+      expect(alert.resolvedAt, isNull);
+    });
+
+    test('handles missing timestamp fields', () {
+      final alert = Alert.fromJson({'id': 1} as Map<String, dynamic>);
+
+      expect(alert.createdAt, isNull);
+      expect(alert.acknowledgedAt, isNull);
+      expect(alert.resolvedAt, isNull);
+    });
+
+    test('handles invalid timestamp format gracefully', () {
+      final alert = Alert.fromJson({
+        'id': 1,
+        'created_at': 'not-a-date',
+        'acknowledged_at': 'also-invalid',
+        'resolved_at': '{}',
+      } as Map<String, dynamic>);
+
+      expect(alert.createdAt, isNull);
+      expect(alert.acknowledgedAt, isNull);
+      expect(alert.resolvedAt, isNull);
+    });
+
+    test('handles non-string timestamp values gracefully', () {
+      final alert = Alert.fromJson({
+        'id': 1,
+        'created_at': 12345,
+        'acknowledged_at': true,
+        'resolved_at': [],
+      } as Map<String, dynamic>);
+
+      expect(alert.createdAt, isNull);
+      expect(alert.acknowledgedAt, isNull);
+      expect(alert.resolvedAt, isNull);
+    });
+
     // A missing id is not a recoverable default: it is the one field the
     // status page polls against, so inventing one would create an alert the
     // rescuee can never check.
@@ -276,6 +336,78 @@ void main() {
         ),
       );
     });
+
+    test('a 200 with data key as null is a controlled error', () async {
+      final api = AlertApi(
+        baseUrl: 'http://localhost:8000',
+        client: MockClient((_) async => body200('{"data": null, "id": 1}')),
+      );
+
+      await expectLater(
+        api.fetchAlert(1),
+        throwsA(
+          isA<AlertApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('unexpected response'),
+          ),
+        ),
+      );
+    });
+
+    test('a 200 with data key as array is a controlled error', () async {
+      final api = AlertApi(
+        baseUrl: 'http://localhost:8000',
+        client: MockClient((_) async => body200('{"data": [], "id": 1}')),
+      );
+
+      await expectLater(
+        api.fetchAlert(1),
+        throwsA(
+          isA<AlertApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('unexpected response'),
+          ),
+        ),
+      );
+    });
+
+    test('a 200 with data key as string is a controlled error', () async {
+      final api = AlertApi(
+        baseUrl: 'http://localhost:8000',
+        client: MockClient((_) async => body200('{"data": "string", "id": 1}')),
+      );
+
+      await expectLater(
+        api.fetchAlert(1),
+        throwsA(
+          isA<AlertApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('unexpected response'),
+          ),
+        ),
+      );
+    });
+
+    test('a 200 with data key as number is a controlled error', () async {
+      final api = AlertApi(
+        baseUrl: 'http://localhost:8000',
+        client: MockClient((_) async => body200('{"data": 123, "id": 1}')),
+      );
+
+      await expectLater(
+        api.fetchAlert(1),
+        throwsA(
+          isA<AlertApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('unexpected response'),
+          ),
+        ),
+      );
+    });
   });
 
   group('ambiguous submission outcomes', () {
@@ -349,6 +481,8 @@ void main() {
     });
 
     test('known statuses get a plain-language message', () {
+      expect(api.messageForStatus(401, ''), contains('sign in again'));
+      expect(api.messageForStatus(403, ''), contains('permission'));
       expect(api.messageForStatus(404, ''), 'That alert no longer exists.');
       expect(api.messageForStatus(500, ''), contains('having trouble'));
     });

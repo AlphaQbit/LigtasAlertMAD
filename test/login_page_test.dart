@@ -4,6 +4,7 @@ import 'package:ligtasalert/home_page.dart';
 import 'package:ligtasalert/login_page.dart';
 import 'package:ligtasalert/main.dart';
 import 'package:ligtasalert/services/auth_service.dart';
+import 'test_utils.dart';
 
 /// Stands in for the Laravel backend so tests never hit the network.
 class FakeAuthService extends AuthService {
@@ -108,16 +109,6 @@ void main() {
     }
 
     fail('$finder never appeared');
-  }
-
-  /// The login card grew a name field and a Microsoft button, so on a 640px
-  /// test viewport the lower controls sit off-screen. Scroll them into view
-  /// before tapping, exactly as a real user would.
-  Future<void> tapVisible(WidgetTester tester, Finder finder) async {
-    await tester.ensureVisible(finder);
-    await tester.pumpAndSettle();
-    await tester.tap(finder);
-    await tester.pumpAndSettle();
   }
 
   Future<void> fillCredentials(WidgetTester tester) async {

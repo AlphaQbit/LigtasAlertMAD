@@ -6,10 +6,22 @@ import 'package:http/testing.dart';
 import 'package:ligtasalert/services/auth_service.dart';
 import 'package:ligtasalert/services/token_store.dart';
 
-/// Builds an AuthService wired to a fake backend and an in-memory token store.
-({AuthService auth, MemoryTokenStore store, List<String> calls}) build({
-  required http.Response Function(http.Request request) handler,
-  MemoryTokenStore? store,
+/// A TokenStore that throws on read to simulate storage failures.
+class ThrowingTokenStore implements TokenStore {
+  @override
+  Future<String?> read() async => throw Exception('Storage read failed');
+
+  @override
+  Future<void> write(String token) async {}
+
+  @override
+  Future<void> clear() async {}
+}
+
+/// Builds an AuthService wired to a fake backend and a token store.
+({AuthService auth, TokenStore store, List<String> calls}) build({
+  required Future<http.Response> Function(http.Request request) handler,
+  TokenStore? store,
 }) {
   final calls = <String>[];
   final client = MockClient((request) async {
@@ -35,7 +47,7 @@ import 'package:ligtasalert/services/token_store.dart';
   );
 }
 
-http.Response json(Map<String, dynamic> body, [int status = 200]) =>
+Future<http.Response> json(Map<String, dynamic> body, [int status = 200]) async =>
     http.Response(
       jsonEncode(body),
       status,
@@ -123,11 +135,147 @@ void main() {
       expect(built.calls, isEmpty);
     });
 
+    test('restoreSession handles storage read failure', () async {
+      final built = build(
+        store: ThrowingTokenStore(),
+        handler: (_) => json({'message': 'should not be called'}),
+      );
+
+      expect(await built.auth.restoreSession(), isNull);
+      expect(built.auth.isSignedIn, isFalse);
+    });
+
+    test('restoreSession handles valid stored token', () async {
+      final store = MemoryTokenStore('1|valid');
+      final built = build(
+        store: store,
+        handler: (_) => json({
+          'user': {'id': 1, 'name': 'Kyla', 'email': 'kyla@example.com'},
+        }),
+      );
+
+      final user = await built.auth.restoreSession();
+
+      expect(user, isNotNull);
+      expect(user!.email, 'kyla@example.com');
+      expect(built.auth.isSignedIn, isTrue);
+    });
+
+    test('restoreSession handles revoked token (401)', () async {
+      final store = MemoryTokenStore('1|revoked');
+      final built = build(
+        store: store,
+        handler: (_) => json({'message': 'Unauthorized.'}, 401),
+      );
+
+      final user = await built.auth.restoreSession();
+
+      expect(user, isNull);
+      expect(built.auth.isSignedIn, isFalse);
+      expect(await built.store.read(), isNull);
+    });
+
+    test('restoreSession handles network failure', () async {
+      final store = MemoryTokenStore('1|network');
+      final built = build(
+        store: store,
+        handler: (_) => throw http.ClientException('Network unreachable'),
+      );
+
+      final user = await built.auth.restoreSession();
+
+      expect(user, isNull);
+      expect(built.auth.isSignedIn, isFalse);
+      expect(await built.store.read(), isNull);
+    });
+
+    test('restoreSession handles malformed JSON response', () async {
+      final store = MemoryTokenStore('1|malformed');
+      final built = build(
+        store: store,
+        handler: (_) async => http.Response('not json', 200),
+      );
+
+      final user = await built.auth.restoreSession();
+
+      expect(user, isNull);
+      expect(built.auth.isSignedIn, isFalse);
+      expect(await built.store.read(), isNull);
+    });
+
     test('logout clears the stored token', () async {
       final store = MemoryTokenStore('1|abc');
       final built = build(
         store: store,
         handler: (_) => json({'message': 'Signed out.'}),
+      );
+
+      await built.auth.logout();
+
+      expect(await store.read(), isNull);
+      expect(built.auth.isSignedIn, isFalse);
+    });
+
+    test('logout clears local state even when server returns 401', () async {
+      final store = MemoryTokenStore('1|abc');
+      final built = build(
+        store: store,
+        handler: (_) => json({'message': 'Unauthorized.'}, 401),
+      );
+
+      await built.auth.logout();
+
+      expect(await store.read(), isNull);
+      expect(built.auth.isSignedIn, isFalse);
+    });
+
+    test('logout clears local state even when server returns 404', () async {
+      final store = MemoryTokenStore('1|abc');
+      final built = build(
+        store: store,
+        handler: (_) => json({'message': 'Not found.'}, 404),
+      );
+
+      await built.auth.logout();
+
+      expect(await store.read(), isNull);
+      expect(built.auth.isSignedIn, isFalse);
+    });
+
+    test('logout clears local state even when server returns 500', () async {
+      final store = MemoryTokenStore('1|abc');
+      final built = build(
+        store: store,
+        handler: (_) => json({'message': 'Server error.'}, 500),
+      );
+
+      await built.auth.logout();
+
+      expect(await store.read(), isNull);
+      expect(built.auth.isSignedIn, isFalse);
+    });
+
+    test('logout clears local state on network error', () async {
+      final store = MemoryTokenStore('1|abc');
+      final built = build(
+        store: store,
+        handler: (_) => throw http.ClientException('Network error'),
+      );
+
+      await built.auth.logout();
+
+      expect(await store.read(), isNull);
+      expect(built.auth.isSignedIn, isFalse);
+    });
+
+    test('logout clears local state on timeout', () async {
+      final store = MemoryTokenStore('1|abc');
+      final built = build(
+        store: store,
+        handler: (_) async {
+          await Future.delayed(const Duration(hours: 1));
+          return json({'message': 'OK'});
+        },
       );
 
       await built.auth.logout();

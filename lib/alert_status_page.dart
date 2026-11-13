@@ -28,13 +28,29 @@ class _AlertStatusPageState extends State<AlertStatusPage> {
   late final AlertApi _api;
   Timer? _timer;
   bool _showConnectionWarning = false;
+  int _consecutiveFailures = 0;
 
   @override
   void initState() {
     super.initState();
     _alert = widget.alert;
     _api = widget.api ?? AlertApi(); // token provided by HomePage via widget.api
-    _timer = Timer.periodic(kPollInterval, (_) => _poll());
+    _schedulePoll();
+  }
+
+  void _schedulePoll() {
+    final delay = _calculatePollDelay();
+    _timer = Timer(delay, _poll);
+  }
+
+  Duration _calculatePollDelay() {
+    if (_consecutiveFailures == 0) return kPollInterval;
+
+    // Exponential backoff: 5s, 10s, 20s, 40s, max 60s
+    final baseSeconds = kPollInterval.inSeconds;
+    final delaySeconds = (baseSeconds * (1 << _consecutiveFailures))
+        .clamp(baseSeconds, kMaxPollDelay.inSeconds);
+    return Duration(seconds: delaySeconds);
   }
 
   @override
@@ -54,16 +70,25 @@ class _AlertStatusPageState extends State<AlertStatusPage> {
       setState(() {
         _alert = updated;
         _showConnectionWarning = false;
+        _consecutiveFailures = 0;
       });
 
       if (changed && updated.status == kStatusResolved) {
         _timer?.cancel();
         _timer = null;
+        return;
       }
     } on AlertApiException {
       if (!mounted) return;
-      // Keep the last known state on screen; just say the link is flaky.
-      setState(() => _showConnectionWarning = true);
+      setState(() {
+        _showConnectionWarning = true;
+        _consecutiveFailures++;
+      });
+    }
+
+    // Schedule next poll if not resolved and still mounted
+    if (mounted && _alert.status != kStatusResolved) {
+      _schedulePoll();
     }
   }
 
@@ -88,8 +113,10 @@ class _AlertStatusPageState extends State<AlertStatusPage> {
             children: [
               _buildStatusCard(),
               const SizedBox(height: 18),
-              if (_showConnectionWarning) _buildConnectionWarning(),
-              if (_showConnectionWarning) const SizedBox(height: 18),
+              if (_showConnectionWarning) ...[
+                _buildConnectionWarning(),
+                const SizedBox(height: 18),
+              ],
               _buildDetailsCard(),
               const SizedBox(height: 18),
               _buildSteps(),

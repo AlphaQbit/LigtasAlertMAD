@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:developer';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -90,10 +92,10 @@ class AuthService {
   /// instead of failing on their first alert. Returns the signed-in user, or
   /// null when there is nothing usable to restore.
   Future<AuthUser?> restoreSession() async {
-    final saved = await _store.read();
-    if (saved == null) return null;
-
     try {
+      final saved = await _store.read();
+      if (saved == null) return null;
+
       final body = await _get('/api/auth/me', token: saved);
       _token = saved;
 
@@ -104,9 +106,16 @@ class AuthService {
       _token = null;
 
       return null;
-    } catch (_) {
-      // Storage itself can fail (no plugin registered, corrupt prefs). Falling
-      // back to the login screen is always safe, so never crash startup on it.
+    } on FormatException {
+      // Malformed JSON response from backend - treat as invalid session
+      await _store.clear();
+      _token = null;
+
+      return null;
+    } catch (e) {
+      // Unexpected error (network, storage, etc.) - log and clear session
+      log('Session restore failed: $e');
+      await _store.clear();
       _token = null;
 
       return null;
@@ -189,14 +198,21 @@ class AuthService {
     if (token == null) return;
 
     try {
-      await _client
+      final response = await _client
           .post(
             Uri.parse('$baseUrl/api/auth/logout'),
             headers: {..._headers, 'Authorization': 'Bearer $token'},
           )
           .timeout(_timeout);
-    } on http.ClientException {
+
+      if (response.statusCode >= 400) {
+        log('Server logout failed with status ${response.statusCode}');
+      }
+    } on TimeoutException {
+      log('Server logout timed out');
+    } on http.ClientException catch (e) {
       // Signing out locally is what matters; the token expires anyway.
+      log('Server logout failed: $e');
     }
   }
 
@@ -255,9 +271,14 @@ class AuthService {
       }
     }
 
-    if (statusCode == 401) return 'These credentials do not match our records.';
-
-    return 'Sign-in failed (error $statusCode).';
+    return switch (statusCode) {
+      401 => 'These credentials do not match our records.',
+      403 => 'You do not have permission to access this resource.',
+      404 => 'The requested resource was not found.',
+      429 => 'Too many requests. Please try again later.',
+      >= 500 => 'The rescue service is having trouble. Try again shortly.',
+      _ => 'Sign-in failed (error $statusCode).',
+    };
   }
 
   void close() => _client.close();

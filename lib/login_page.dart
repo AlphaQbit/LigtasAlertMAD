@@ -542,11 +542,11 @@ class _LoginPageState extends State<LoginPage> {
       filled: true,
       fillColor: kBg,
       contentPadding: const EdgeInsets.symmetric(vertical: 18),
-      border: outlineBorder(14),
-      enabledBorder: outlineBorder(14),
-      focusedBorder: outlineBorder(14, color: kPrimary, width: 2),
+      border: kFieldBorder(14),
+      enabledBorder: kFieldBorder(14),
+      focusedBorder: kFieldBorder(14, focused: true),
       errorBorder: outlineBorder(14, color: kPrimary, width: 1.5),
-      focusedErrorBorder: outlineBorder(14, color: kPrimary, width: 2),
+      focusedErrorBorder: kFieldBorder(14, focused: true),
     );
   }
 

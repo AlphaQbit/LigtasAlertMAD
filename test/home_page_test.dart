@@ -7,6 +7,7 @@ import 'package:ligtasalert/home_page.dart';
 import 'package:ligtasalert/main.dart';
 import 'package:ligtasalert/services/alert_api.dart';
 import 'package:ligtasalert/services/auth_service.dart';
+import 'test_utils.dart';
 
 /// Records what the rescuee tried to send, so we can assert the wiring
 /// without standing up a real backend.
@@ -107,12 +108,6 @@ void main() {
   /// The send button shows an infinite CircularProgressIndicator while the
   /// request is in flight, so pumpAndSettle would never return. Use bounded
   /// pumps for anything that can leave a spinner on screen.
-  Future<void> tapVisible(WidgetTester tester, Finder finder) async {
-    await tester.ensureVisible(finder);
-    await tester.pumpAndSettle();
-    await tester.tap(finder);
-    await tester.pumpAndSettle();
-  }
 
   Future<void> pumpBriefly(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
@@ -331,7 +326,9 @@ void main() {
     // The field starts pre-filled with 'Room 214'; clear it to reach the
     // unknown-location state.
     await tester.enterText(find.byType(TextField), '');
-    await tester.pump();
+    // Wait for the debounce timer to fire and update the status pill.
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
 
     // The summary no longer pretends the facility name is a room.
     expect(find.text('Exact room not provided'), findsOneWidget);
