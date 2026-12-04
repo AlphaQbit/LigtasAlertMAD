@@ -1,20 +1,33 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:ligtasalert/alert_status_page.dart';
 import 'package:ligtasalert/constants.dart';
 import 'package:ligtasalert/services/alert_api.dart';
+import 'package:ligtasalert/models/confirmed_location.dart';
 
 /// Stands in for the Laravel backend so the test drives status changes itself.
 class FakeAlertApi extends AlertApi {
-  FakeAlertApi(this.status, {this.shouldFail = false});
+  FakeAlertApi(this.status,
+      {this.shouldFail = false, this.throwUnexpected = false});
 
   String status;
   bool shouldFail;
+
+  /// Throws something the page does not expect, like a malformed payload.
+  bool throwUnexpected;
   int pollCount = 0;
 
   @override
   Future<Alert> fetchAlert(int id) async {
     pollCount++;
+    if (throwUnexpected) {
+      throw StateError('Simulated unexpected failure');
+    }
     if (shouldFail) {
       throw AlertApiException('Simulated failure');
     }
@@ -36,6 +49,7 @@ class FakeAlertApi extends AlertApi {
     required String type,
     required String location,
     String details = '',
+    ConfirmedLocation? confirmedLocation,
   }) =>
       throw UnimplementedError();
 }
@@ -67,13 +81,14 @@ void main() {
     await pumpBriefly(tester);
   }
 
-  Future<void> pumpStatus(WidgetTester tester, AlertApi api) async {
+  Future<void> pumpStatus(WidgetTester tester, AlertApi api,
+      {Alert? alert}) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(home: AlertStatusPage(alert: buildAlert(), api: api)),
+      MaterialApp(home: AlertStatusPage(alert: alert ?? buildAlert(), api: api)),
     );
   }
 
@@ -92,6 +107,104 @@ void main() {
   testWidgets('renders without overflow on a small phone', (tester) async {
     await pumpStatus(tester, FakeAlertApi(kStatusActive));
     expect(tester.takeException(), isNull);
+  });
+
+  for (final status in [401, 403]) {
+    testWidgets('$status stops tracking without discarding the last known alert',
+        (tester) async {
+      var requests = 0;
+      final api = AlertApi(client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/api/alerts/1');
+        requests++;
+        return http.Response('{"message":"Denied"}', status);
+      }));
+      try {
+        await pumpStatus(tester, api,
+            alert: buildAlert(status: kStatusAcknowledged));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        expect(find.textContaining(status == 401
+            ? 'session has expired'
+            : 'permission to view this alert'), findsOneWidget);
+        expect(find.textContaining('does not cancel your alert'), findsOneWidget);
+        expect(find.text('Help Is On The Way'), findsOneWidget);
+        expect(find.text('Updating automatically...'), findsNothing);
+        expect(find.textContaining('Lost connection'), findsNothing);
+        await tester.pump(const Duration(minutes: 5));
+        await tester.pump(const Duration(minutes: 5));
+        expect(requests, 1);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        api.close();
+      }
+    });
+  }
+
+  for (final serverError in [false, true]) {
+    testWidgets('real API backoff recovers after serverError=$serverError',
+        (tester) async {
+      var requests = 0;
+      final api = AlertApi(client: MockClient((_) async {
+        requests++;
+        if (requests <= 2) {
+          if (!serverError) throw http.ClientException('offline');
+          return http.Response('{"message":"Unavailable"}', 503);
+        }
+        return http.Response(jsonEncode({
+          'data': {
+            'id': 1, 'user_id': 1, 'facility': 'MCC MAIN', 'type': 'Medical',
+            'location': 'Room 204', 'details': '', 'status': 'acknowledged',
+            'open': true, 'response_seconds': 12,
+            'created_at': null, 'acknowledged_at': null, 'resolved_at': null,
+          },
+        }), 200);
+      }));
+      try {
+        await pumpStatus(tester, api);
+        await tester.pump(const Duration(seconds: 5));
+        expect(requests, 1);
+        await tester.pump(const Duration(seconds: 4));
+        expect(requests, 1);
+        await tester.pump(const Duration(seconds: 1));
+        expect(requests, 2);
+        await tester.pump(const Duration(seconds: 9));
+        expect(requests, 2);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(requests, 3);
+        expect(find.textContaining('Lost connection'), findsNothing);
+        expect(find.text('Help Is On The Way'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        expect(requests, 4);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        api.close();
+      }
+    });
+  }
+
+  testWidgets('a late 401 after disposal does not update or restart tracking',
+      (tester) async {
+    final response = Completer<http.Response>();
+    var requests = 0;
+    final api = AlertApi(client: MockClient((_) {
+      requests++;
+      return response.future;
+    }));
+    try {
+      await pumpStatus(tester, api);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpWidget(const SizedBox());
+      response.complete(http.Response('{"message":"Unauthenticated"}', 401));
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 5));
+      expect(requests, 1);
+      expect(tester.takeException(), isNull);
+    } finally {
+      api.close();
+    }
   });
 
   // The whole point of the integration: a rescuer acknowledging on the web
@@ -135,31 +248,38 @@ void main() {
       expect(api.pollCount, 1);
     });
 
-    testWidgets('consecutive failures increase retry delay exponentially', (tester) async {
+    testWidgets('consecutive failures retry after 5, 10, 20, 40 and 60 seconds',
+        (tester) async {
       final api = FakeAlertApi(kStatusActive);
       api.shouldFail = true;
 
       await pumpStatus(tester, api);
 
-      // First poll at 5s - fails
+      // Initial poll at the base 5-second interval.
       await tester.pump(const Duration(seconds: 5));
       expect(api.pollCount, 1);
 
-      // Second failure - 10s delay after first failure
-      await tester.pump(const Duration(seconds: 10));
+      // The first failure retries after 5 seconds, not 10.
+      await tester.pump(const Duration(seconds: 4));
+      expect(api.pollCount, 1);
+      await tester.pump(const Duration(seconds: 1));
       expect(api.pollCount, 2);
 
-      // Third failure - 20s delay after second failure
-      await tester.pump(const Duration(seconds: 20));
+      // Then 10, 20, 40, and the 60-second cap.
+      await tester.pump(const Duration(seconds: 10));
       expect(api.pollCount, 3);
 
-      // Fourth failure - 40s delay after third failure
-      await tester.pump(const Duration(seconds: 40));
+      await tester.pump(const Duration(seconds: 20));
       expect(api.pollCount, 4);
 
-      // Fifth failure - 60s delay after fourth failure (capped at max)
-      await tester.pump(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 40));
       expect(api.pollCount, 5);
+
+      await tester.pump(const Duration(seconds: 60));
+      expect(api.pollCount, 6);
+
+      await tester.pump(const Duration(seconds: 60));
+      expect(api.pollCount, 7, reason: 'the delay stays capped at 60 seconds');
     });
 
     testWidgets('successful poll resets failure counter and delay', (tester) async {
@@ -168,21 +288,59 @@ void main() {
 
       await pumpStatus(tester, api);
 
-      // First failure at 5s
+      // First failure at 5s, second at 10s.
+      await tester.pump(const Duration(seconds: 5));
       await tester.pump(const Duration(seconds: 5));
 
-      // Second failure at 10s after first failure
-      await tester.pump(const Duration(seconds: 10));
-
-      // Now succeed - should reset to base 5s interval
-      // Next poll is scheduled at 20s after second failure
+      // Now succeed: the third poll lands 10s later, at 20s.
       api.shouldFail = false;
-      await tester.pump(const Duration(seconds: 20));
-      expect(api.pollCount, 3); // 3 polls total (2 failures + 1 success)
+      await tester.pump(const Duration(seconds: 10));
+      expect(api.pollCount, 3); // 2 failures + 1 success
 
-      // Next poll should be at base 5s interval after success
+      // Next poll should be at the base 5s interval after success.
       await tester.pump(const Duration(seconds: 5));
       expect(api.pollCount, 4);
+    });
+
+    testWidgets('an already-resolved alert is never polled', (tester) async {
+      final api = FakeAlertApi(kStatusResolved);
+
+      await pumpStatus(tester, api, alert: buildAlert(status: kStatusResolved));
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 60));
+
+      expect(api.pollCount, 0,
+          reason: 'a resolved alert has nothing left to poll for');
+      expect(find.text('Updating automatically...'), findsNothing);
+    });
+
+    testWidgets('an unexpected poll error is contained and polling continues',
+        (tester) async {
+      final api = FakeAlertApi(kStatusActive);
+      api.throwUnexpected = true;
+
+      await pumpStatus(tester, api);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(api.pollCount, 1);
+      expect(tester.takeException(), isNull,
+          reason: 'an unexpected error must not escape the timer callback');
+      expect(find.textContaining('Lost connection'), findsOneWidget);
+
+      // The backoff policy still applies: the first failure retries after 5s.
+      await tester.pump(const Duration(seconds: 4));
+      expect(api.pollCount, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.pollCount, 2);
+
+      // Recovery clears the warning and the page keeps updating.
+      api.throwUnexpected = false;
+      await tester.pump(const Duration(seconds: 10));
+      expect(api.pollCount, 3);
+      expect(find.textContaining('Lost connection'), findsNothing);
+      expect(find.text('Updating automatically...'), findsOneWidget,
+          reason: 'the claim is only shown while polling is alive');
     });
 
     testWidgets('polling stops when alert is resolved', (tester) async {

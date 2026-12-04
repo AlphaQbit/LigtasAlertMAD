@@ -4,7 +4,8 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.5.0
+  sdk: ^3.13.0
+  flutter: '>=3.47.0'
 
 dependencies:
   flutter:
@@ -13,6 +14,10 @@ dependencies:
   # Works on web, mobile and desktop from one code path, so the app does
   # not need platform-specific HTTP.
   http: ^1.6.0
+  geolocator: ^14.0.2
+  google_maps_flutter: 2.19.0
+  flutter_map: 8.3.2
+  latlong2: 0.10.1
   url_launcher: ^6.3.3
   # Bearer token in the platform keychain, not plaintext on disk. A campus
   # phone is often shared, and the token is what grants alert access.
@@ -29,3 +34,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/ligtasLOGO.png
+    - assets/images/school-cover-dark.jpg

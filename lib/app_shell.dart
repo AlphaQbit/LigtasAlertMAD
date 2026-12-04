@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_lucide/flutter_lucide.dart';
-import 'constants.dart';
+
 import 'account_page.dart';
 import 'home_page.dart';
 import 'services/alert_api.dart';
 import 'services/auth_service.dart';
+import 'design/tokens.dart';
+import 'design/typography.dart';
 
 /// Persistent bottom navigation for the authenticated app.
 ///
@@ -49,7 +50,7 @@ class _BottomShellState extends State<BottomShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: kBg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: ValueListenableBuilder<int>(
         valueListenable: _index,
         builder: (context, index, _) {
@@ -66,9 +67,12 @@ class _BottomShellState extends State<BottomShell> {
           );
         },
       ),
-      bottomNavigationBar: BottomShellBar(
-        currentIndex: _index.value,
-        onSelect: (i) => _index.value = i,
+      bottomNavigationBar: ValueListenableBuilder<int>(
+        valueListenable: _index,
+        builder: (context, index, _) => BottomShellBar(
+          currentIndex: index,
+          onSelect: (i) => _index.value = i,
+        ),
       ),
     );
   }
@@ -87,32 +91,52 @@ class BottomShellBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BottomNavigationBar(
-      currentIndex: currentIndex,
-      onTap: onSelect,
-      backgroundColor: kSurface,
-      elevation: 8,
-      selectedItemColor: kPrimary,
-      unselectedItemColor: kTextSecondary,
-      selectedLabelStyle: const TextStyle(
-        fontWeight: FontWeight.w800,
-        fontSize: 12,
-      ),
-      unselectedLabelStyle: const TextStyle(
-        fontWeight: FontWeight.w600,
-        fontSize: 12,
-      ),
-      showUnselectedLabels: true,
-      items: [
-        BottomNavigationBarItem(
-          icon: const Icon(LucideIcons.siren, size: 26),
-          label: 'Alert',
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(
+          top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant, width: 1),
         ),
-        BottomNavigationBarItem(
-          icon: const Icon(LucideIcons.user, size: 26),
-          label: 'Account',
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: BottomNavigationBar(
+          currentIndex: currentIndex,
+          onTap: onSelect,
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          selectedItemColor: LigtasColors.primary,
+          unselectedItemColor: Theme.of(context).colorScheme.onSurfaceVariant,
+          selectedLabelStyle: LigtasTypography.badge.copyWith(fontSize: 11),
+          unselectedLabelStyle: LigtasTypography.badge.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+          showUnselectedLabels: true,
+          type: BottomNavigationBarType.fixed,
+          items: [
+            BottomNavigationBarItem(
+              icon: Icon(Icons.warning_amber_rounded, size: 26),
+              activeIcon: Icon(Icons.warning_amber_rounded,
+                  size: 26, color: LigtasColors.primary),
+              label: 'Alert',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.person_rounded, size: 26),
+              activeIcon: Icon(Icons.person_rounded,
+                  size: 26, color: LigtasColors.primary),
+              label: 'Account',
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

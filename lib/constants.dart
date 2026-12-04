@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
 
-const kPrimary = Color(0xFFEF4444);
-const kBorder = Color(0xFFE5E7EB);
-const kTextPrimary = Color(0xFF1F2937);
-const kTextSecondary = Color(0xFF6B7280);
-const kSurface = Color(0xFFFFFFFF);
-const kBg = Color(0xFFF9FAFB);
-const kOkBg = Color(0xFFDCFCE7);
-const kOkDot = Color(0xFF16A34A);
-const kOkText = Color(0xFF15803D);
+import 'design/tokens.dart';
+
+// ponytail: these are the original app-wide color names. They now delegate to
+// the WEB-derived design tokens, so screens keep compiling while the palette
+// matches LigtasAlertWEB. New code should use LigtasColors directly.
+const kPrimary = LigtasColors.primary;
+const kBorder = LigtasColors.border;
+const kTextPrimary = LigtasColors.textPrimary;
+const kTextSecondary = LigtasColors.textSecondary;
+const kSurface = LigtasColors.surface;
+const kBg = LigtasColors.background;
+const kOkBg = LigtasColors.okBg;
+const kOkDot = LigtasColors.statusResolved;
+const kOkText = LigtasColors.okText;
 
 OutlineInputBorder outlineBorder(double radius, {Color color = kBorder, double width = 1}) =>
     OutlineInputBorder(
@@ -61,7 +66,9 @@ const Duration kPollInterval = Duration(seconds: 5);
 const Duration kMaxPollDelay = Duration(seconds: 60);
 
 // Hold-to-confirm active color for the SEND ALERT button.
-const Color kHoldActive = Color(0xFFB91C1C);
+// ponytail: the old hand-picked #B91C1C is superseded by the WEB hover shade,
+// which is the same "primary darkened while pressed" relationship.
+const Color kHoldActive = LigtasColors.primaryHover;
 
 // Alert lifecycle, mirroring Alert::TRANSITIONS on the Laravel side.
 const String kStatusActive = 'active';

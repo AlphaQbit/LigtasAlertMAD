@@ -1,7 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_lucide/flutter_lucide.dart';
-import 'constants.dart';
+
 import 'services/auth_service.dart';
+import 'services/theme_controller.dart';
+import 'design/tokens.dart';
+import 'design/typography.dart';
+import 'design/spacing.dart';
+import 'design/radius.dart';
+import 'design/widgets/secondary_button.dart';
+import 'design/widgets/branded_background.dart';
+import 'design/widgets/campus_header.dart';
+import 'design/widgets/status_card.dart';
 
 /// The rescuee's account screen.
 ///
@@ -27,159 +35,189 @@ class _AccountPageState extends State<AccountPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: kBg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: kPrimary,
+        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: const Text(
+        title: Text(
           'Account',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          style: LigtasTypography.displaySmall.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
+          ),
         ),
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 24),
-
-            _buildProfileCard(),
-
-            const Spacer(),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: OutlinedButton.icon(
-                onPressed: widget.onSignOut,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(54),
-                  foregroundColor: kPrimary,
-                  side: const BorderSide(color: kPrimary, width: 2),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
-                icon: const Icon(LucideIcons.log_out, size: 20),
-                label: const Text(
-                  'Sign out',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+      body: BrandedBackground(
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.only(bottom: LigtasSpacing.xl),
+            child: Column(
+              children: [
+                const SizedBox(height: LigtasSpacing.l),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: LigtasSpacing.m),
+                  child: CampusHeader(
+                    subtitle: 'Your account',
+                    accentWordmark: true,
                   ),
                 ),
-              ),
+                const SizedBox(height: LigtasSpacing.l),
+                _buildProfileCard(),
+                const SizedBox(height: LigtasSpacing.l),
+                _buildAppearance(),
+                const SizedBox(height: LigtasSpacing.l),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: LigtasSpacing.m),
+                  child: LigtasSecondaryButton(
+                    radius: LigtasRadius.control,
+                    foreground: Theme.of(context).colorScheme.error,
+                    onPressed: widget.onSignOut,
+                    label: 'Sign out',
+                    leading: const Icon(Icons.logout_rounded, size: 20),
+                    expand: true,
+                    minHeight: 56,
+                  ),
+                ),
+                const SizedBox(height: LigtasSpacing.xl),
+              ],
             ),
-
-            const SizedBox(height: 28),
-          ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildProfileCard() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: kSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: kBorder),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              color: kPrimary.withValues(alpha: 0.10),
-              shape: BoxShape.circle,
+    // The avatar and card title scale with text so a 2x-text rescuee still
+    // reads the same card, just larger. Hardcoded 72dp avatar + 36dp icon
+    // stayed fixed while the rest of the app scaled, which made the card
+    // visually shrink on high-accessibility settings.
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final avatar = (72 * scale).clamp(56.0, 96.0);
+    final iconSize = (36 * scale).clamp(28.0, 48.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: LigtasSpacing.m),
+      child: LigtasStatusCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: avatar,
+                height: avatar,
+                decoration: BoxDecoration(
+                  color: LigtasColors.primary.withValues(alpha: 0.10),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.person_rounded,
+                  size: iconSize,
+                  color: LigtasColors.primary,
+                ),
+              ),
             ),
-            child: Icon(
-              LucideIcons.user,
-              size: 36,
-              color: kPrimary,
+            const SizedBox(height: LigtasSpacing.l),
+            Text(
+              'Your account',
+              textAlign: TextAlign.center,
+              style: LigtasTypography.displaySmall.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+                fontWeight: FontWeight.w800,
+              ),
             ),
-          ),
-
-          const SizedBox(height: 16),
-
-          Text(
-            widget.user?.name.isEmpty ?? true
-                ? 'Your account'
-                : widget.user!.name,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: kTextPrimary,
+            const SizedBox(height: LigtasSpacing.l),
+            const Divider(height: 1),
+            const SizedBox(height: LigtasSpacing.l),
+            _buildProfileRow(
+              Icons.person_outline_rounded,
+              'Name',
+              widget.user?.name.trim().isNotEmpty == true
+                  ? widget.user!.name
+                  : 'Name unavailable',
             ),
-          ),
-
-          const SizedBox(height: 4),
-
-          Text(
-            widget.user?.email.isEmpty ?? true
-                ? 'Signed in on this device'
-                : widget.user!.email,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 14,
-              color: kTextSecondary,
+            const SizedBox(height: LigtasSpacing.m),
+            _buildProfileRow(
+              Icons.email_outlined,
+              'Email',
+              widget.user?.email.trim().isNotEmpty == true
+                  ? widget.user!.email
+                  : 'Email unavailable',
             ),
-          ),
-
-          const SizedBox(height: 18),
-
-          const Divider(height: 1, color: kBorder),
-
-          const SizedBox(height: 16),
-
-          _buildProfileRow(
-            LucideIcons.shield_check,
-            'Safety profile',
-            'Kept on file with your facility',
-          ),
-          const SizedBox(height: 14),
-          _buildProfileRow(
-            LucideIcons.building,
-            'Default room',
-            'Set when you send an alert',
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildProfileRow(icon, String label, String value) {
+  Widget _buildAppearance() {
+    final theme = ThemeScope.maybeOf(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: LigtasSpacing.m),
+      child: LigtasStatusCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
+            Material(
+              type: MaterialType.transparency,
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dark Mode'),
+                subtitle: const Text(
+                  'Change the application’s appearance between light and dark.',
+                ),
+                value: Theme.of(context).brightness == Brightness.dark,
+                onChanged: theme == null || theme.saving
+                    ? null
+                    : (dark) async {
+                        final saved = await theme.setDark(dark);
+                        if (!mounted || saved) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Could not save appearance. Please try again.',
+                            ),
+                          ),
+                        );
+                      },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileRow(IconData icon, String label, String value) {
     return Row(
       children: [
-        Icon(icon, size: 20, color: kTextSecondary),
-        const SizedBox(width: 12),
+        Icon(
+          icon,
+          size: 20,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: LigtasSpacing.m),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: kTextSecondary,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                   letterSpacing: 0.4,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 value,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
-                  color: kTextPrimary,
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
             ],

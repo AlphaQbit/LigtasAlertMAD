@@ -1,18 +1,23 @@
+import 'dart:developer';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'constants.dart';
+import 'design/typography.dart';
+import 'design/spacing.dart';
+import 'design/widgets/primary_button.dart';
+import 'design/widgets/secondary_button.dart';
+import 'design/widgets/form_field.dart';
+import 'design/widgets/branded_background.dart';
+import 'design/widgets/campus_header.dart';
 import 'services/auth_service.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key, this.onLoggedIn, this.auth, this.openUrl});
 
-  final VoidCallback? onLoggedIn;
-
-  /// Injected by tests; defaults to the real backend client.
+  final ValueChanged<AuthUser>? onLoggedIn;
   final AuthService? auth;
-
-  /// Opens the Microsoft consent page in a real browser. Injected by tests,
-  /// which must not launch anything.
   final Future<bool> Function(String url)? openUrl;
 
   @override
@@ -20,15 +25,20 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
+  /// Shown when a sign-in fails in a way the app does not recognise. It
+  /// carries no detail about what went wrong.
+  static const _unexpectedFailure = 'Something went wrong. Please try again.';
+
   final _name = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _confirmation = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _obscurePassword = true;
+  bool _registering = false;
   bool _busy = false;
 
   AuthService? _ownedAuth;
-
   AuthService get _auth => widget.auth ?? (_ownedAuth ??= AuthService());
 
   @override
@@ -36,6 +46,7 @@ class _LoginPageState extends State<LoginPage> {
     _name.dispose();
     _email.dispose();
     _password.dispose();
+    _confirmation.dispose();
     _ownedAuth?.close();
     super.dispose();
   }
@@ -43,38 +54,25 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: kBg,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Form(
-                key: _formKey,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      body: BrandedBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(
+                LigtasSpacing.m,
+                LigtasSpacing.l,
+                LigtasSpacing.m,
+                LigtasSpacing.xl,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _buildBrandHeader(),
-
-                    const SizedBox(height: 28),
-
-                    _buildLoginCard(),
-
-                    const SizedBox(height: 22),
-
-                    _buildFooter(),
-
-                    const SizedBox(height: 18),
-
-                    const Text(
-                      'Emergency? Use the alert screen without signing in.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: kTextSecondary,
-                      ),
-                    ),
+                    _buildBranding(),
+                    const SizedBox(height: LigtasSpacing.m),
+                    _buildFormCard(),
                   ],
                 ),
               ),
@@ -85,497 +83,357 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  Widget _buildBrandHeader() {
-    return Column(
-      children: [
-        Container(
-          width: 78,
-          height: 78,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                kPrimary,
-                kPrimary.withValues(alpha: 0.72),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: [
-              BoxShadow(
-                color: kPrimary.withValues(alpha: 0.28),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: const Icon(
-            Icons.shield_rounded,
-            size: 42,
-            color: Colors.white,
-          ),
-        ),
+  Widget _buildBranding() => const CampusHeader(
+    accentWordmark: true,
+    subtitle: 'MCC SYSTEM',
+    content: _LoginHeroContent(),
+  );
 
-        const SizedBox(height: 18),
-
-        const Text(
-          'LigtasAlert',
-          style: TextStyle(
-            fontSize: 27,
-            fontWeight: FontWeight.w900,
-            color: kTextPrimary,
-          ),
-        ),
-
-                const Text(
-          'Sign in to keep your safety profile and room on file.',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            color: kTextSecondary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLoginCard() {
+  Widget _buildFormCard() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: kSurface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: kBorder),
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
+            color: Colors.black.withValues(
+              alpha: Theme.of(context).brightness == Brightness.dark
+                  ? 0.35
+                  : 0.05,
+            ),
             blurRadius: 18,
             offset: const Offset(0, 6),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Welcome back',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: kTextPrimary,
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _registering ? 'Create an account' : 'Welcome back',
+              style: LigtasTypography.displaySmall.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
             ),
-          ),
-
-          const SizedBox(height: 18),
-
-          _buildNameField(),
-
-          const SizedBox(height: 14),
-
-          _buildEmailField(),
-
-          const SizedBox(height: 14),
-
-          _buildPasswordField(),
-
-          const SizedBox(height: 8),
-
-          _buildForgotPassword(),
-
-          const SizedBox(height: 20),
-
-          _buildSignInButton(),
-
-          const SizedBox(height: 16),
-
-          _buildMicrosoftButton(),
-
-          const SizedBox(height: 16),
-
-          _buildDivider(),
-
-          const SizedBox(height: 16),
-
-          _buildSignUpButton(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNameField() {
-    return TextFormField(
-      controller: _name,
-      textCapitalization: TextCapitalization.words,
-      textInputAction: TextInputAction.next,
-      onChanged: (_) => setState(() {}),
-      decoration: _inputDecoration(
-        icon: Icons.person_outline_rounded,
-        label: 'Full name',
-        hint: 'Juan Dela Cruz',
-      ),
-    );
-  }
-
-  Widget _buildEmailField() {
-    return TextFormField(
-      controller: _email,
-      keyboardType: TextInputType.emailAddress,
-      autocorrect: false,
-      textInputAction: TextInputAction.next,
-      onChanged: (_) => setState(() {}),
-      validator: (value) {
-        final text = value?.trim() ?? '';
-        if (text.isEmpty) return 'Enter your email';
-        if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
-          return 'Enter a valid email';
-        }
-        return null;
-      },
-      decoration: _inputDecoration(
-        icon: Icons.mail_outline_rounded,
-        label: 'Email',
-        hint: 'you@campus.edu',
-      ),
-    );
-  }
-
-  Widget _buildPasswordField() {
-    return TextFormField(
-      controller: _password,
-      obscureText: _obscurePassword,
-      textInputAction: TextInputAction.done,
-      onChanged: (_) => setState(() {}),
-      onFieldSubmitted: (_) => _submit(),
-      validator: (value) {
-        if (value == null || value.isEmpty) return 'Enter your password';
-        if (value.length < 8) return 'Password must be 8+ characters';
-        return null;
-      },
-      decoration: _inputDecoration(
-        icon: Icons.lock_outline_rounded,
-        label: 'Password',
-        hint: 'Enter your password',
-        suffix: IconButton(
-          icon: Icon(
-            _obscurePassword
-                ? Icons.visibility_off_rounded
-                : Icons.visibility_rounded,
-            size: 20,
-            color: kTextSecondary,
-          ),
-          onPressed: () {
-            setState(() {
-              _obscurePassword = !_obscurePassword;
-            });
-          },
+            const SizedBox(height: LigtasSpacing.l),
+            if (_registering) ...[
+              LigtasTextField(
+                controller: _name,
+                label: 'Full name',
+                hint: 'Juan Dela Cruz',
+                validator: (value) =>
+                    (value?.trim().isEmpty ?? true) ? 'Enter your name' : null,
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: LigtasSpacing.m),
+            ],
+            LigtasTextField(
+              controller: _email,
+              label: 'Email',
+              hint: 'you@example.com',
+              keyboardType: TextInputType.emailAddress,
+              onChanged: (_) => setState(() {}),
+              validator: (value) {
+                final text = value?.trim() ?? '';
+                if (text.isEmpty) return 'Enter your email';
+                if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
+                  return 'Enter a valid email';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: LigtasSpacing.m),
+            LigtasTextField(
+              controller: _password,
+              label: 'Password',
+              hint: 'Enter your password',
+              obscureText: _obscurePassword,
+              onToggleObscure: () =>
+                  setState(() => _obscurePassword = !_obscurePassword),
+              onChanged: (_) => setState(() {}),
+              onFieldSubmitted: (_) => _registering ? _register() : _submit(),
+              validator: (v) => (v?.length ?? 0) >= 8
+                  ? null
+                  : 'Password must be 8+ characters',
+            ),
+            if (_registering) ...[
+              const SizedBox(height: LigtasSpacing.m),
+              LigtasTextField(
+                controller: _confirmation,
+                label: 'Confirm Password',
+                hint: 'Re-enter your password',
+                obscureText: true,
+                autocorrect: false,
+                onChanged: (_) => setState(() {}),
+                onFieldSubmitted: (_) => _register(),
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Confirm your password';
+                  }
+                  return value == _password.text
+                      ? null
+                      : 'Passwords do not match';
+                },
+              ),
+            ],
+            const SizedBox(height: LigtasSpacing.s),
+            _buildForgotPassword(),
+            const SizedBox(height: LigtasSpacing.l),
+            LigtasPrimaryButton(
+              label: _registering ? 'Create account' : 'Log In',
+              onPressed: _registering
+                  ? (_canRegister ? _register : null)
+                  : (_canSubmit ? _submit : null),
+              loading: _busy,
+              enabledAppearance:
+                  (_registering ? _canRegister : _canSubmit) || _busy,
+              expand: true,
+            ),
+            const SizedBox(height: LigtasSpacing.m),
+            LigtasSecondaryButton(
+              radius: 14,
+              label: 'Continue with Microsoft',
+              onPressed: _busy ? null : _microsoftSignIn,
+              leading: const _MicrosoftMark(),
+              expand: true,
+            ),
+            const SizedBox(height: LigtasSpacing.m),
+            _buildDivider(),
+            const SizedBox(height: LigtasSpacing.m),
+            LigtasSecondaryButton(
+              radius: 14,
+              label: _registering ? 'Back to login' : 'Create an account',
+              onPressed: _busy
+                  ? null
+                  : () {
+                      setState(() {
+                        _registering = !_registering;
+                        _confirmation.clear();
+                        _formKey.currentState?.reset();
+                      });
+                    },
+              leading: const Icon(Icons.person_add_alt_rounded, size: 20),
+              expand: true,
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildForgotPassword() {
-    return Row(
-      children: [
+  bool get _canSubmit =>
+      !_busy && _email.text.trim().isNotEmpty && _password.text.isNotEmpty;
+  bool get _canRegister =>
+      !_busy &&
+      _name.text.trim().isNotEmpty &&
+      _email.text.trim().isNotEmpty &&
+      _password.text.length >= 8 &&
+      _confirmation.text.isNotEmpty;
+
+  Widget _buildForgotPassword() => Align(
+    alignment: Alignment.centerRight,
+    child: TextButton(
+      onPressed: _showResetHelp,
+      child: const Text('Forgot password?'),
+    ),
+  );
+
+  Widget _buildDivider() => Row(
+    children: [
+      const Expanded(child: Divider()),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text(
+          'or',
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      const Expanded(child: Divider()),
+    ],
+  );
+
+  void _showResetHelp() => showDialog(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Reset password'),
+      content: const Text('Contact your LigtasAlert admin.'),
+      actions: [
         TextButton(
-          onPressed: _showResetHelp,
-          style: TextButton.styleFrom(
-            foregroundColor: kPrimary,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            minimumSize: const Size(0, 36),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          child: const Text(
-            'Forgot password?',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
+          onPressed: () => Navigator.pop(d),
+          child: const Text('Got it'),
         ),
       ],
-    );
-  }
-
-  Widget _buildSignInButton() {
-    final enabled =
-        !_busy && _email.text.trim().isNotEmpty && _password.text.isNotEmpty;
-
-    return SizedBox(
-      height: 58,
-      child: FilledButton(
-        onPressed: enabled ? _submit : null,
-        style: FilledButton.styleFrom(
-          backgroundColor: kPrimary,
-          disabledBackgroundColor: kBorder,
-          foregroundColor: Colors.white,
-          disabledForegroundColor: kTextSecondary,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        child: const Text(
-          'Log In',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0.5,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMicrosoftButton() {
-    return SizedBox(
-      height: 52,
-      child: OutlinedButton.icon(
-        onPressed: _busy ? null : _microsoftSignIn,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: kTextPrimary,
-          side: const BorderSide(color: kBorder, width: 1.5),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        // The four-square Microsoft mark, inlined so it needs no asset or
-        // network fetch. Same colours as the web sign-in page.
-        icon: SizedBox(
-          width: 18,
-          height: 18,
-          child: _microsoftLogo(),
-        ),
-        label: const Text(
-          'Continue with Microsoft',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDivider() {
-    return Row(
-      children: [
-        const Expanded(child: Divider(color: kBorder)),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text(
-            'or',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: kTextSecondary.withValues(alpha: 0.9),
-            ),
-          ),
-        ),
-        const Expanded(child: Divider(color: kBorder)),
-      ],
-    );
-  }
-
-  Widget _buildSignUpButton() {
-    return SizedBox(
-      height: 52,
-      child: OutlinedButton.icon(
-        onPressed: _busy ? null : _register,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: kTextPrimary,
-          side: const BorderSide(color: kBorder, width: 1.5),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        icon: const Icon(
-          Icons.person_add_alt_rounded,
-          size: 20,
-        ),
-        label: const Text(
-          'Create an account',
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFooter() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Icon(
-          Icons.verified_user_outlined,
-          size: 16,
-          color: kTextSecondary,
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            'Your data stays on campus',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: kTextSecondary.withValues(alpha: 0.9),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  void _showResetHelp() {
-    // ponytail: no backend, so no real reset flow. Telling the user who to ask
-    // is the honest version of this button - a fake "email sent" dialog would
-    // be a lie the user acts on. Wire a real reset endpoint here when there is one.
-    showDialog<void>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Reset your password'),
-        content: const Text(
-          'Contact your facility security office, or the LigtasAlert admin, '
-          'to reset your password.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Got it'),
-          ),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 
   Future<void> _submit() async {
-    if (_busy) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-
+    if (_busy || !(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
     setState(() => _busy = true);
-
     try {
-      await _auth.login(_email.text.trim(), _password.text);
+      final result = await _auth.login(_email.text.trim(), _password.text);
       if (!mounted) return;
-      widget.onLoggedIn?.call();
-    } on AuthException catch (error) {
-      if (!mounted) return;
-      _showError(error.message);
+      widget.onLoggedIn?.call(result.user);
+    } on AuthException catch (e) {
+      if (mounted) showErrorBar(context, e.message);
+    } catch (e) {
+      // An unexpected failure must not escape as an unhandled error, and it
+      // must not leak its details to the rescuee.
+      log('Sign-in failed unexpectedly: $e');
+      if (mounted) showErrorBar(context, _unexpectedFailure);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _register() async {
-    if (_busy) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      _showError('Enter your name');
+    if (!_registering ||
+        _busy ||
+        !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
-
     setState(() => _busy = true);
-
     try {
-      await _auth.register(name, _email.text.trim(), _password.text);
+      final result = await _auth.register(
+        _name.text.trim(),
+        _email.text.trim(),
+        _password.text,
+      );
       if (!mounted) return;
-      widget.onLoggedIn?.call();
-    } on AuthException catch (error) {
-      if (!mounted) return;
-      _showError(error.message);
+      widget.onLoggedIn?.call(result.user);
+    } on AuthException catch (e) {
+      if (mounted) showErrorBar(context, e.message);
+    } catch (e) {
+      log('Registration failed unexpectedly: $e');
+      if (mounted) showErrorBar(context, _unexpectedFailure);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// Opens Microsoft's sign-in page in the system browser, then polls the
-  /// backend until the callback has handed back a token. The consent screen is
-  /// always a real browser page, so the user can see which account they pick.
   Future<void> _microsoftSignIn() async {
     if (_busy) return;
-
     setState(() => _busy = true);
-
     try {
       final start = await _auth.microsoftStart();
-
-      final open = widget.openUrl ?? _openInBrowser;
-      if (!await open(start.url)) {
-        throw AuthException('Could not open the Microsoft sign-in page.');
+      if (!await (widget.openUrl ?? _openInBrowser)(start.url)) {
+        throw AuthException('Could not open browser.');
       }
-
       final result = await _auth.microsoftFinish(start.state);
       if (!mounted) return;
       _email.text = result.user.email;
-      widget.onLoggedIn?.call();
-    } on AuthException catch (error) {
-      if (!mounted) return;
-      _showError(error.message);
+      widget.onLoggedIn?.call(result.user);
+    } on AuthException catch (e) {
+      if (mounted) showErrorBar(context, e.message);
+    } catch (e) {
+      log('Microsoft sign-in failed unexpectedly: $e');
+      if (mounted) showErrorBar(context, _unexpectedFailure);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// External application mode keeps the consent page out of the app, so the
-  /// rescuee can authenticate with Microsoft without us handling credentials.
   Future<bool> _openInBrowser(String url) =>
       launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-
-  void _showError(String message) => showErrorBar(context, message);
-
-  InputDecoration _inputDecoration({
-    required IconData icon,
-    required String label,
-    required String hint,
-    Widget? suffix,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      prefixIcon: Icon(
-        icon,
-        size: 20,
-        color: kTextSecondary,
-      ),
-      suffixIcon: suffix,
-      floatingLabelBehavior: FloatingLabelBehavior.auto,
-      filled: true,
-      fillColor: kBg,
-      contentPadding: const EdgeInsets.symmetric(vertical: 18),
-      border: kFieldBorder(14),
-      enabledBorder: kFieldBorder(14),
-      focusedBorder: kFieldBorder(14, focused: true),
-      errorBorder: outlineBorder(14, color: kPrimary, width: 1.5),
-      focusedErrorBorder: kFieldBorder(14, focused: true),
-    );
-  }
-
-  /// The four-colour Microsoft mark, drawn inline so it needs no asset file.
-  Widget _microsoftLogo() {
-    Widget square(Color color) => Container(width: 8, height: 8, color: color);
-
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            square(const Color(0xFFF25022)),
-            const SizedBox(width: 2),
-            square(const Color(0xFF7FBA00)),
-          ],
-        ),
-        const SizedBox(height: 2),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            square(const Color(0xFF00A4EF)),
-            const SizedBox(width: 2),
-            square(const Color(0xFFFFB900)),
-          ],
-        ),
-      ],
-    );
-  }
 }
 
+class _LoginHeroContent extends StatelessWidget {
+  const _LoginHeroContent();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Semantics(
+        header: true,
+        child: Text(
+          'Stay informed.\nRespond together.',
+          semanticsLabel: 'Stay informed. Respond together.',
+          style: LigtasTypography.displayMedium.copyWith(
+            color: Colors.white,
+            fontSize: 28,
+            height: 1.08,
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      const Text(
+        'Timely alerts to keep Mabalacat City College '
+        'informed, prepared, and connected.',
+        style: TextStyle(color: Color(0xFFEEF1F7), fontSize: 12.5, height: 1.5),
+      ),
+      const SizedBox(height: LigtasSpacing.m),
+      Wrap(
+        spacing: LigtasSpacing.s,
+        runSpacing: LigtasSpacing.s,
+        children: [
+          for (final (icon, label) in const [
+            (Icons.notifications_active_outlined, 'Real-time alerts'),
+            (Icons.school_outlined, 'Campus-wide reach'),
+            (Icons.verified_user_outlined, 'Response team ready'),
+          ])
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0x1AFFFFFF),
+                border: Border.all(color: const Color(0x38FFFFFF)),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExcludeSemantics(
+                    child: Icon(icon, size: 12, color: Colors.white),
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      textWidthBasis: TextWidthBasis.longestLine,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// Same four-square Microsoft mark used by WEB's sign-in button.
+class _MicrosoftMark extends StatelessWidget {
+  const _MicrosoftMark();
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox.square(
+      dimension: 18,
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 2,
+        children: [
+          for (final color in const [
+            Color(0xFFF25022),
+            Color(0xFF7FBA00),
+            Color(0xFF00A4EF),
+            Color(0xFFFFB900),
+          ])
+            SizedBox.square(dimension: 8, child: ColoredBox(color: color)),
+        ],
+      ),
+    ),
+  );
+}

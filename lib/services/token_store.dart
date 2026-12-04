@@ -12,6 +12,15 @@ abstract class TokenStore {
   Future<void> write(String token);
 
   Future<void> clear();
+
+  /// True when a sign-out was requested but the stored token could not be
+  /// removed. Checked before a session is restored, so a credential the
+  /// rescuee tried to discard can never be adopted again.
+  Future<bool> readSignOutPending();
+
+  /// Records or clears that intent. Only a flag is stored here, never the
+  /// token itself.
+  Future<void> writeSignOutPending(bool pending);
 }
 
 /// The production store. The bearer token is the only thing standing between a
@@ -24,6 +33,7 @@ class SecurePrefsTokenStore implements TokenStore {
   final FlutterSecureStorage _store;
 
   static const _key = 'ligtasalert.auth_token';
+  static const _signOutKey = 'ligtasalert.sign_out_pending';
 
   @override
   Future<String?> read() => _store.read(key: _key);
@@ -33,6 +43,15 @@ class SecurePrefsTokenStore implements TokenStore {
 
   @override
   Future<void> clear() => _store.delete(key: _key);
+
+  @override
+  Future<bool> readSignOutPending() async =>
+      await _store.read(key: _signOutKey) != null;
+
+  @override
+  Future<void> writeSignOutPending(bool pending) => pending
+      ? _store.write(key: _signOutKey, value: '1')
+      : _store.delete(key: _signOutKey);
 }
 
 /// Test double. Starts empty unless seeded.
@@ -40,6 +59,9 @@ class MemoryTokenStore implements TokenStore {
   MemoryTokenStore([this._token]);
 
   String? _token;
+
+  /// The pending-sign-out flag, exposed so tests can seed and inspect it.
+  bool signOutPending = false;
 
   @override
   Future<String?> read() async => _token;
@@ -49,4 +71,11 @@ class MemoryTokenStore implements TokenStore {
 
   @override
   Future<void> clear() async => _token = null;
+
+  @override
+  Future<bool> readSignOutPending() async => signOutPending;
+
+  @override
+  Future<void> writeSignOutPending(bool pending) async =>
+      signOutPending = pending;
 }

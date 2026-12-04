@@ -31,9 +31,11 @@ class AuthResult {
 }
 
 class AuthException implements Exception {
-  AuthException(this.message);
+  AuthException(this.message, {this.statusCode, this.isTemporary = false});
 
   final String message;
+  final int? statusCode;
+  final bool isTemporary;
 
   @override
   String toString() => message;
@@ -41,12 +43,8 @@ class AuthException implements Exception {
 
 /// Thrown while waiting for the Microsoft browser round-trip. Not an error the
 /// rescuee should ever see - the caller just keeps polling.
-class AuthPendingException implements AuthException {
-  @override
-  String get message => 'pending';
-
-  @override
-  String toString() => message;
+class AuthPendingException extends AuthException {
+  AuthPendingException() : super('pending');
 }
 
 /// Talks to the Laravel auth endpoints and keeps the bearer token on disk.
@@ -56,6 +54,31 @@ class AuthPendingException implements AuthException {
 /// small risk of a stale token on a shared device, and restoreSession() checks
 /// the token against the backend before trusting it anyway.
 class AuthService {
+  /// A response we could not read. Deliberately vague: it never repeats the
+  /// body, the token, or any personal detail back to the rescuee.
+  static const _malformedResponse =
+      'The rescue service sent a response we could not read. Please try again.';
+
+  /// The service did not answer in time.
+  static const _timeoutResponse =
+      'The rescue service did not respond in time. Please try again.';
+
+  /// The session could not be saved on this device.
+  static const _storageWriteFailed =
+      'We could not save your session on this device. Please try again.';
+
+  /// The session could not be removed from this device, but the sign-out
+  /// intent is recorded, so the session will not be restored.
+  static const _storageClearFailed =
+      'Signed out, but this device could not remove the saved session. '
+      'It will not be restored.';
+
+  /// The removal and the sign-out intent both failed, so a later launch may
+  /// still adopt the credential.
+  static const _storageClearUnblocked =
+      'Signed out, but this device could not remove the saved session or '
+      'block it. Restarting the app may sign you back in.';
+
   AuthService({
     String? baseUrl,
     http.Client? client,
@@ -75,14 +98,105 @@ class AuthService {
   final int _maxPolls;
 
   String? _token;
+  String? restorationMessage;
 
   String? get token => _token;
   bool get isSignedIn => _token != null;
 
   /// Take a token from the backend and remember it across restarts.
-  void _adopt(String token) {
+  ///
+  /// The write is awaited so a sign-in is never reported as successful before
+  /// the token is actually on the device. If it cannot be stored, the session
+  /// is not adopted either, so the app never shows a signed-in state it
+  /// cannot restore.
+  Future<void> _adopt(String token) async {
+    try {
+      await _store.write(token);
+    } catch (e) {
+      _token = null;
+      log('Token could not be stored: $e');
+      throw AuthException(_storageWriteFailed);
+    }
     _token = token;
-    _store.write(token);
+    // A fresh session replaces any earlier sign-out that could not finish.
+    await _clearSignOutIntent();
+  }
+
+  /// Record that the rescuee asked to sign out, before anything is removed.
+  /// Returns whether the intent could be stored.
+  Future<bool> _markSignOutIntent() async {
+    try {
+      await _store.writeSignOutPending(true);
+      return true;
+    } catch (e) {
+      log('Sign-out intent could not be stored: $e');
+      return false;
+    }
+  }
+
+  /// Drop a stale sign-out intent. Only called once the stored token is
+  /// verifiably gone, so a failure here is logged, not fatal.
+  Future<void> _clearSignOutIntent() async {
+    try {
+      await _store.writeSignOutPending(false);
+    } catch (e) {
+      log('Sign-out intent could not be cleared: $e');
+    }
+  }
+
+  /// Retry the cleanup a previous sign-out could not finish. The stored token
+  /// is never read or sent while the intent stands.
+  Future<void> _finishPendingSignOut() async {
+    _token = null;
+    try {
+      await _store.clear();
+      await _store.writeSignOutPending(false);
+      log('Pending sign-out cleanup completed.');
+    } catch (e) {
+      log('Pending sign-out cleanup failed: $e');
+    }
+  }
+
+  /// Drop a stored token without letting a storage failure escape: the
+  /// rescuee must still end up signed out.
+  Future<void> _clearTokenQuietly() async {
+    _token = null;
+    try {
+      await _store.clear();
+    } catch (e) {
+      log('Token could not be removed: $e');
+    }
+  }
+
+  /// Read the user out of a response body, rejecting anything that does not
+  /// match the [AuthUser] contract.
+  AuthUser _authUser(Object? raw) {
+    if (raw is! Map) {
+      throw AuthException(_malformedResponse);
+    }
+    final user = Map<String, dynamic>.from(raw);
+    if (user['id'] is! int) {
+      throw AuthException(_malformedResponse);
+    }
+    final name = user['name'];
+    final email = user['email'];
+    if ((name != null && name is! String) || (email != null && email is! String)) {
+      throw AuthException(_malformedResponse);
+    }
+    return AuthUser.fromJson(user);
+  }
+
+  /// Validate a complete authentication response before anything is stored.
+  ///
+  /// Parsing happens first so a malformed response can never leave the
+  /// service half signed in.
+  AuthResult _authResult(Map<String, dynamic> body) {
+    final token = body['token'];
+    if (token is! String || token.isEmpty) {
+      throw AuthException(_malformedResponse);
+    }
+    final user = _authUser(body['user']);
+    return AuthResult(user: user, token: token);
   }
 
   /// Rehydrate a previous session on startup.
@@ -92,32 +206,53 @@ class AuthService {
   /// instead of failing on their first alert. Returns the signed-in user, or
   /// null when there is nothing usable to restore.
   Future<AuthUser?> restoreSession() async {
+    _token = null;
+    restorationMessage = null;
+    final bool signOutPending;
+    try {
+      signOutPending = await _store.readSignOutPending();
+    } catch (e) {
+      // Without knowing whether a sign-out is pending, a restore could adopt a
+      // credential the rescuee tried to discard. Stay signed out.
+      log('Sign-out state could not be read: $e');
+      _token = null;
+
+      return null;
+    }
+
+    if (signOutPending) {
+      // The last sign-out could not remove the token. Finish that cleanup and
+      // never look at the token itself.
+      await _finishPendingSignOut();
+
+      return null;
+    }
+
     try {
       final saved = await _store.read();
       if (saved == null) return null;
 
       final body = await _get('/api/auth/me', token: saved);
+      final user = _authUser(body['user']);
       _token = saved;
 
-      return AuthUser.fromJson(body['user'] as Map<String, dynamic>);
-    } on AuthException {
-      // Stale, revoked, or the backend is down. Either way we cannot use it.
-      await _store.clear();
-      _token = null;
-
+      return user;
+    } on AuthException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        await _clearTokenQuietly();
+      } else {
+        // Only a confirmed rejection proves the saved credential is invalid.
+        restorationMessage = error.isTemporary || (error.statusCode ?? 0) >= 500
+            ? 'The rescue service is temporarily unavailable. Your saved session '
+                'has been kept. Reopen the app to retry, or sign in.'
+            : 'We could not verify your saved session. It has been kept. '
+                'Reopen the app to retry, or sign in.';
+      }
       return null;
-    } on FormatException {
-      // Malformed JSON response from backend - treat as invalid session
-      await _store.clear();
-      _token = null;
-
-      return null;
-    } catch (e) {
-      // Unexpected error (network, storage, etc.) - log and clear session
-      log('Session restore failed: $e');
-      await _store.clear();
-      _token = null;
-
+    } catch (_) {
+      log('Session restoration failed unexpectedly; saved session retained.');
+      restorationMessage = 'We could not verify your saved session. It has been '
+          'kept. Reopen the app to retry, or sign in.';
       return null;
     }
   }
@@ -135,11 +270,10 @@ class AuthService {
       'password': password,
     });
 
-    _adopt(body['token'] as String);
-    return AuthResult(
-      user: AuthUser.fromJson(body['user'] as Map<String, dynamic>),
-      token: _token!,
-    );
+    final result = _authResult(body);
+    await _adopt(result.token);
+
+    return result;
   }
 
   Future<AuthResult> register(String name, String email, String password) async {
@@ -150,21 +284,23 @@ class AuthService {
       'password_confirmation': password,
     });
 
-    _adopt(body['token'] as String);
-    return AuthResult(
-      user: AuthUser.fromJson(body['user'] as Map<String, dynamic>),
-      token: _token!,
-    );
+    final result = _authResult(body);
+    await _adopt(result.token);
+
+    return result;
   }
 
   /// Step one of Microsoft sign-in: the URL to open in a browser.
   Future<({String url, String state})> microsoftStart() async {
     final body = await _get('/api/auth/microsoft/start');
 
-    return (
-      url: body['url'] as String,
-      state: body['state'] as String,
-    );
+    final url = body['url'];
+    final state = body['state'];
+    if (url is! String || url.isEmpty || state is! String || state.isEmpty) {
+      throw AuthException(_malformedResponse);
+    }
+
+    return (url: url, state: state);
   }
 
   /// Step two: poll until the browser callback has delivered a token.
@@ -177,11 +313,10 @@ class AuthService {
       try {
         final body = await _get('/api/auth/microsoft/finish?state=$state');
 
-        _adopt(body['token'] as String);
-        return AuthResult(
-          user: AuthUser.fromJson(body['user'] as Map<String, dynamic>),
-          token: _token!,
-        );
+        final result = _authResult(body);
+        await _adopt(result.token);
+
+        return result;
       } on AuthPendingException {
         await Future<void>.delayed(_pollInterval);
       }
@@ -193,27 +328,51 @@ class AuthService {
   Future<void> logout() async {
     final token = _token;
     _token = null;
-    await _store.clear();
 
-    if (token == null) return;
+    // The intent is recorded first: if the removal fails, the next launch
+    // must still know the rescuee asked to sign out.
+    final intentSaved = await _markSignOutIntent();
 
+    // The local removal is attempted next, but a storage failure must not
+    // skip the server-side revocation: the bearer token still has to be
+    // revoked. The failure is reported afterwards so the caller never
+    // believes the credential was removed when it was not.
+    Object? removalFailed;
     try {
-      final response = await _client
-          .post(
-            Uri.parse('$baseUrl/api/auth/logout'),
-            headers: {..._headers, 'Authorization': 'Bearer $token'},
-          )
-          .timeout(_timeout);
-
-      if (response.statusCode >= 400) {
-        log('Server logout failed with status ${response.statusCode}');
-      }
-    } on TimeoutException {
-      log('Server logout timed out');
-    } on http.ClientException catch (e) {
-      // Signing out locally is what matters; the token expires anyway.
-      log('Server logout failed: $e');
+      await _store.clear();
+    } catch (e) {
+      removalFailed = e;
+      log('Token could not be removed: $e');
     }
+
+    if (token != null) {
+      try {
+        final response = await _client
+            .post(
+              Uri.parse('$baseUrl/api/auth/logout'),
+              headers: {..._headers, 'Authorization': 'Bearer $token'},
+            )
+            .timeout(_timeout);
+
+        if (response.statusCode >= 400) {
+          log('Server logout failed with status ${response.statusCode}');
+        }
+      } on TimeoutException {
+        log('Server logout timed out');
+      } on http.ClientException catch (e) {
+        // Signing out locally is what matters; the token expires anyway.
+        log('Server logout failed: $e');
+      }
+    }
+
+    if (removalFailed == null) {
+      // The token is gone, so the marker must not outlive it.
+      await _clearSignOutIntent();
+      return;
+    }
+
+    throw AuthException(
+        intentSaved ? _storageClearFailed : _storageClearUnblocked);
   }
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
@@ -223,8 +382,11 @@ class AuthService {
           .timeout(_timeout);
 
       return _unwrap(response);
+    } on TimeoutException {
+      throw AuthException(_timeoutResponse, isTemporary: true);
     } on http.ClientException {
-      throw AuthException('Cannot reach the rescue service. Check your connection.');
+      throw AuthException('Cannot reach the rescue service. Check your connection.',
+          isTemporary: true);
     }
   }
 
@@ -240,17 +402,30 @@ class AuthService {
           .timeout(_timeout);
 
       return _unwrap(response);
+    } on TimeoutException {
+      throw AuthException(_timeoutResponse, isTemporary: true);
     } on http.ClientException {
-      throw AuthException('Cannot reach the rescue service. Check your connection.');
+      throw AuthException('Cannot reach the rescue service. Check your connection.',
+          isTemporary: true);
     }
   }
 
   Map<String, dynamic> _unwrap(http.Response response) {
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      return jsonDecode(response.body) as Map<String, dynamic>;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(response.body);
+      } on FormatException {
+        throw AuthException(_malformedResponse);
+      }
+      if (decoded is! Map<String, dynamic>) {
+        throw AuthException(_malformedResponse);
+      }
+      return decoded;
     }
 
-    throw AuthException(_messageFor(response.statusCode, response.body));
+    throw AuthException(_messageFor(response.statusCode, response.body),
+        statusCode: response.statusCode);
   }
 
   String _messageFor(int statusCode, String body) {

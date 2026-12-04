@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../constants.dart';
+import '../models/confirmed_location.dart';
 
 /// One alert as the Laravel backend returns it.
 class Alert {
@@ -82,9 +83,10 @@ class Alert {
 /// Thrown for anything the rescuee needs to be told about: no connection,
 /// a rejected alert, or a server error.
 class AlertApiException implements Exception {
-  AlertApiException(this.message);
+  AlertApiException(this.message, {this.statusCode});
 
   final String message;
+  final int? statusCode;
 
   @override
   String toString() => message;
@@ -129,6 +131,7 @@ class AlertApi {
     required String type,
     required String location,
     String details = '',
+    ConfirmedLocation? confirmedLocation,
   }) async {
     final payload = await _request(
       'POST',
@@ -138,6 +141,7 @@ class AlertApi {
         'type': type,
         'location': location,
         'details': details,
+        if (confirmedLocation != null) ...confirmedLocation.toApiFields(),
       },
     );
 
@@ -202,6 +206,7 @@ class AlertApi {
 
     throw AlertApiException(
       messageForStatus(response.statusCode, response.body),
+      statusCode: response.statusCode,
     );
   }
 
